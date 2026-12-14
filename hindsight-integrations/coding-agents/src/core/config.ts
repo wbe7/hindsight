@@ -159,6 +159,8 @@ export interface RawConfig {
    *  the query (default 0 = first prompt only). For long sessions whose topic moves on, where the
    *  first prompt's memory no longer fits. Ignored for `"reflect"`: an LLM call per turn (#5713). */
   autoInjectEveryTurns?: number;
+  /** Hide routine session banners and successful injection previews when false. */
+  showHookNotices?: boolean;
   /** false = the agent is never told to call the two tools that write to the bank
    *  (`hindsight_capture_initiative`, `hindsight_ingest_document`), and they are not registered —
    *  for a host that denies them, so the guide does not contradict the host (default true; #6487). */
@@ -400,6 +402,7 @@ export interface Config {
   reflectBudget: "low" | "mid" | "high";
   autoInject: AutoInject;
   autoInjectEveryTurns: number;
+  showHookNotices: boolean;
   writeTools: boolean;
   pageSearchLimit: number;
   recallOptions: Record<string, unknown>;
@@ -730,6 +733,7 @@ export function resolveConfig(raw: RawConfig = {}): Config {
     reflectBudget: resolveReflectBudget(raw),
     autoInject: resolveAutoInject(raw),
     autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
+    showHookNotices: raw.showHookNotices ?? true,
     writeTools: raw.writeTools !== false,
     pageSearchLimit: raw.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT,
     // Same shape as retainMetadata: an object, or nothing. An array would spread into numeric
@@ -905,6 +909,7 @@ const ENV_KEYS = {
   reflectBudget: "HINDSIGHT_REFLECT_BUDGET",
   autoInject: "HINDSIGHT_AUTO_INJECT",
   autoInjectEveryTurns: "HINDSIGHT_AUTO_INJECT_EVERY_TURNS",
+  showHookNotices: "HINDSIGHT_SHOW_HOOK_NOTICES",
   writeTools: "HINDSIGHT_WRITE_TOOLS",
   pageSearchLimit: "HINDSIGHT_PAGE_SEARCH_LIMIT",
   toolGuideExtra: "HINDSIGHT_TOOL_GUIDE_EXTRA",
@@ -943,6 +948,7 @@ const ENV_BOOLEANS = new Set<keyof RawConfig>([
   "optInOnly",
   "disabled",
   "retainSessions",
+  "showHookNotices",
   "autoReflect",
   "autoSeed",
   "codebaseSurvey",
