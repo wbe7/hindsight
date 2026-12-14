@@ -448,22 +448,22 @@ export async function buildSessionStartContext(args: {
   // reflect (#5209), so only the confirmed-empty probe above defers it.
   const deferInitialReflect = bankEmpty;
 
-  // The banner shows on EVERY session — Hindsight's presence is part of the product, not a
-  // one-time setup note. Wording tracks the bank state: cold = "learning", else "remembering";
-  // warm banners also condense the syncStatus contract into a git-sync phrase.
-  let gitNote: string | undefined;
-  if (gitDocIds) {
-    gitNote = await gitSyncNote({
-      client,
-      cwd,
-      gitIds: gitDocIds,
-      mode: cfg.gitIngest,
-      cold: cold === true,
-    }).catch(() => undefined);
+  // Codex displays systemMessage as a warning. Only routine banners are optional.
+  if (noAnswer) {
+    systemMessage = buildUnreachableBanner(bankId, cfg.apiUrl, args.color === true);
+  } else if (cfg.showHookNotices) {
+    let gitNote: string | undefined;
+    if (gitDocIds) {
+      gitNote = await gitSyncNote({
+        client,
+        cwd,
+        gitIds: gitDocIds,
+        mode: cfg.gitIngest,
+        cold: cold === true,
+      }).catch(() => undefined);
+    }
+    systemMessage = buildSeedBanner(bankId, cold === true, gitNote, args.color === true);
   }
-  systemMessage = noAnswer
-    ? buildUnreachableBanner(bankId, cfg.apiUrl, args.color === true)
-    : buildSeedBanner(bankId, cold === true, gitNote, args.color === true);
 
   // The old per-agent plugin keeps running next to this one until the user removes it — say so
   // where they will see it. Only Claude Code had that plugin.
@@ -471,7 +471,8 @@ export async function buildSessionStartContext(args: {
     args.detectLegacyPlugin ?? (harness === "claude-code" ? detectLegacyClaudePlugin : undefined);
   const legacyPlugin = detectLegacy?.(cwd);
   if (legacyPlugin) {
-    systemMessage += `\n${legacyClaudePluginWarning(legacyPlugin)}`;
+    const warning = legacyClaudePluginWarning(legacyPlugin);
+    systemMessage = systemMessage ? `${systemMessage}\n${warning}` : warning;
     diag(harness, "legacy_plugin_active", { plugin: legacyPlugin });
   }
 
