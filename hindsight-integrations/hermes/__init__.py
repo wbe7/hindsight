@@ -182,6 +182,11 @@ class _ToolCall(BaseModel):
     function: _ToolFunction = _ToolFunction()
 
 
+class _TranscriptOrigin(BaseModel):
+    role: str = ""
+    display_kind: str | None = None
+
+
 class _TranscriptMessage(BaseModel):
     """One row of the OpenAI-style transcript Hermes passes to ``sync_turn``; other keys ignored."""
 
@@ -211,6 +216,20 @@ def _format_arguments(arguments: Any) -> str:
     text = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False, default=str)
     urls = dict.fromkeys(url.rstrip(".,;:)]}")[:_MAX_TOOL_ARG_CHARS] for url in _URL_RE.findall(text))
     return ", ".join(list(urls)[:_MAX_TOOL_CALL_URLS])
+
+
+def _is_runtime_notification(messages: List[Any] | None) -> bool:
+    """Hermes routes completion notices as user input. Only the current user row
+    carries authority here: a person can quote the exact same notice (#7594)."""
+    for row in reversed(messages or []):
+        try:
+            origin = _TranscriptOrigin.model_validate(row)
+        except ValidationError:
+            # A malformed boundary must not let an older notice suppress a human prompt.
+            return False
+        if origin.role == "user":
+            return origin.display_kind in ("internal_notification", "process_complete", "async_delegation_complete")
+    return False
 
 
 def _tool_call_lines(messages: List[Any] | None) -> List[str]:
@@ -2783,18 +2802,21 @@ class HindsightMemoryProvider(MemoryProvider):
 
     def _build_turn_messages(
         self,
-        user_content: str,
+        user_content: str | None,
         assistant_content: str,
         bot_label: str | None = None,
         tool_calls: List[str] | None = None,
     ) -> List[Dict[str, str]]:
-        """*bot_label* names the agent that wrote the user side (None: a human did). It becomes
+        """A runtime notification has no user side (user_content is None).
+        *bot_label* names the agent that wrote the user side (None: a human did). It becomes
         that message's role and label, so extraction doesn't read a bot's words as the User's
         (#5374). The server reads role as plain text, so any name is accepted. *tool_calls*
         (see ``_tool_call_lines``) go between the two as one ``tool`` message (#6818)."""
         now = _event_timestamp()  # one turn -> every message shares the event timestamp
         user_role, user_label = ("user", self._retain_user_prefix) if bot_label is None else (bot_label, bot_label)
-        messages = [{"role": user_role, "content": f"{user_label}: {user_content}", "timestamp": now}]
+        messages = []
+        if user_content is not None:
+            messages.append({"role": user_role, "content": f"{user_label}: {user_content}", "timestamp": now})
         if tool_calls:
             messages.append({"role": "tool", "content": "\n".join(tool_calls), "timestamp": now})
         messages.append(
@@ -2982,7 +3004,7 @@ class HindsightMemoryProvider(MemoryProvider):
         """Enqueue a retain for the current turn (non-blocking; writer thread). Dropped
         once shutdown() fired so post-exit retains never reach aiohttp during teardown.
         *turn_author* (``{"id", "name", "is_bot"}``) is who wrote the user side; *messages* is
-        Hermes' transcript so far, read only for this turn's tool calls. Hermes sends each only
+        Hermes' transcript so far, used for this turn's origin and tool calls. Hermes sends each only
         to a signature that names it. The recalled-memory block and attached-reference bodies
         Hermes added to the text are dropped first; a turn that was nothing else is not retained.
         In session mode the turn goes to the live session instead, which saves it (or not, with
@@ -3002,7 +3024,10 @@ class HindsightMemoryProvider(MemoryProvider):
         )
         user_content = _strip_injected_context(user_content or "")
         assistant_content = _strip_injected_context(assistant_content or "")
-        if not why and not user_content:
+        notification = _is_runtime_notification(messages)
+        if not why and notification and not assistant_content.strip():
+            why = "runtime notification without a reply"
+        if not why and not notification and not user_content:
             why = "nothing but injected context"
         if why:
             logger.debug("sync_turn: skipped (%s)", why)
@@ -3011,7 +3036,10 @@ class HindsightMemoryProvider(MemoryProvider):
         self._session_turns.append(
             json.dumps(
                 self._build_turn_messages(
-                    user_content, assistant_content, _bot_label(turn_author), _tool_call_lines(messages)
+                    None if notification else user_content,
+                    assistant_content,
+                    _bot_label(turn_author),
+                    None if notification else _tool_call_lines(messages),
                 ),
                 ensure_ascii=False,
             )
