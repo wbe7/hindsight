@@ -42,6 +42,35 @@ def test_sync_turn_retains_the_turn(provider):
     assert _messages_of(fake) == ["User: what is my name?", "Assistant: Ada."]
 
 
+@pytest.mark.parametrize("kind", ["internal_notification", "process_complete", "async_delegation_complete"])
+def test_notification_keeps_only_the_reply_and_does_not_hide_a_later_human_quote(provider, kind):
+    instance, fake = provider({})
+    notice = "[IMPORTANT: Background process completed]"
+    event = {"role": "user", "display_kind": kind, "content": notice}
+    reply = {"role": "assistant", "content": "The build passed."}
+    call = {"role": "assistant", "tool_calls": [{"function": {"name": "process", "arguments": "{}"}}]}
+    instance.sync_turn(notice, reply["content"], messages=[event, call, reply])
+    instance.sync_turn(notice, "Yes.", messages=[event, reply, {"role": "user", "content": notice}])
+    instance.shutdown()
+
+    assert [call["document_id"] for call in fake.retains] == ["session-1", "session-1"]
+    assert _messages_of(fake) == ["Assistant: The build passed."]
+    assert "message_count" not in _retain_item(fake)["metadata"]
+    assert _retain_item(fake, 1)["update_mode"] == "append"
+    assert _messages_of(fake, 1) == [f"User: {notice}", "Assistant: Yes."]
+
+
+def test_notification_without_reply_does_not_advance_the_retain_batch(provider):
+    instance, fake = provider({"retain_every_n_turns": 2})
+    instance.sync_turn("first", "one")
+    instance.sync_turn("done", "  ", messages=[{"role": "user", "display_kind": "internal_notification"}])
+    instance.sync_turn("second", "two")
+    instance.shutdown()
+
+    assert len(fake.retains) == 1
+    assert _messages_of(fake) == ["User: first", "Assistant: one", "User: second", "Assistant: two"]
+
+
 def test_a_turn_written_by_another_agent_is_labelled_with_that_agent(provider):
     """#5374: Hermes says a bot wrote the user side; it must not be saved as the User's words."""
     instance, fake = provider({"retain_every_n_turns": 3})
